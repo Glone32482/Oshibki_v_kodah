@@ -57,6 +57,28 @@
   .btn.primary:hover { background: #333; }
   .empty-state { padding: 1.5rem; text-align: center; font-size: 13px; color: #999; }
 
+
+
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
+  .toolbar input[type=search], .toolbar select { padding: .45rem .7rem; border: 1px solid #ddd; border-radius: 8px; font-size: 13px; font-family: inherit; background: #fff; }
+  .toolbar input[type=search] { flex: 1; min-width: 180px; }
+  .file-info { font-size: 12px; color: #666; margin-top: 1rem; }
+  .delta { margin-top: 1rem; padding: .8rem 1rem; border-radius: 10px; background: #fff; border: 1px solid #e8e8e8; font-size: 13px; line-height: 1.6; }
+  .delta b.good { color: #16a34a; } .delta b.bad { color: #dc2626; } .delta b.neutral { color: #d97706; }
+  .delta .small { font-size: 11px; color: #888; }
+  .delta button.link { background: none; border: none; color: #2563eb; cursor: pointer; font-size: 11px; padding: 0; font-family: inherit; }
+  .tag { font-size: 10px; padding: 1px 7px; border-radius: 20px; font-weight: 500; white-space: nowrap; }
+  .tag.auto { background: #dbeafe; color: #1d4ed8; } .tag.manual { background: #fef3c7; color: #b45309; }
+  .tag.new { background: #fee2e2; color: #b91c1c; } .tag.old { background: #f3f4f6; color: #6b7280; }
+  .fix { font-size: 11px; color: #15803d; line-height: 1.5; } .fix.manual { color: #b45309; }
+  .section-tools { padding: .4rem .9rem; background: #fefefe; border-bottom: 1px solid #f0f0f0; display: flex; gap: 8px; align-items: center; font-size: 11px; color: #888; }
+  .section-tools button { font-size: 11px; padding: 2px 9px; border-radius: 6px; border: 1px solid #ddd; background: #fff; cursor: pointer; font-family: inherit; }
+  .section-tools button:hover { background: #f5f5f5; }
+  .more { display: block; width: 100%; padding: .6rem; border: none; border-top: 1px solid #f0f0f0; background: #fafafa; cursor: pointer; font-size: 12px; font-family: inherit; color: #555; }
+  .more:hover { background: #f0f0f0; }
+  .help { margin-top: 1rem; font-size: 12px; color: #777; line-height: 1.6; }
+  .help label { cursor: pointer; }
+  .history { margin-top: .5rem; font-size: 11px; color: #777; }
   @media (max-width: 540px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 </style>
 </head>
@@ -64,285 +86,43 @@
 <div class="container">
 
   <h1>Перевірка кодів еталонних товарів</h1>
-  <p class="subtitle">Завантажте експорт — інструмент автоматично знайде всі помилки в кодах</p>
+  <p class="subtitle">Завантажте експорт: інструмент знайде помилки в кодах, запропонує виправлення і покаже динаміку відносно минулого запуску. Файл не залишає ваш комп'ютер.</p>
 
   <div class="drop-zone" id="dz" onclick="document.getElementById('fi').click()">
     <input type="file" id="fi" accept=".xlsx,.xls,.csv">
     <div class="icon">📂</div>
     <p><b>Натисніть</b> або перетягніть файл сюди</p>
-    <p class="hint">Excel (.xlsx, .xls) або CSV &nbsp;·&nbsp; Колонки визначаються автоматично</p>
+    <p class="hint">Excel (.xlsx, .xls) або CSV &nbsp;·&nbsp; Колонки та потрібний аркуш визначаються автоматично</p>
+  </div>
+  <div class="help" id="opts">
+    <label><input type="checkbox" id="opt-cross" checked> Шукати однакові коди в різних товарах файлу (для експортів дублів вимкніть, щоб не зашумлювати результат)</label>
   </div>
 
   <div id="results" class="hidden">
+    <div class="file-info" id="file-info"></div>
     <div class="stats">
       <div class="stat"><div class="num" id="s-total">0</div><div class="lbl">Всього товарів</div></div>
       <div class="stat ok"><div class="num" id="s-ok">0</div><div class="lbl">Без помилок</div></div>
       <div class="stat err"><div class="num" id="s-errors">0</div><div class="lbl">З помилками</div></div>
       <div class="stat warn"><div class="num" id="s-issues">0</div><div class="lbl">Проблем знайдено</div></div>
     </div>
+    <div class="delta hidden" id="delta"></div>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Пошук за ID або значенням коду…">
+      <select id="sheet-sel" class="hidden" title="Аркуш файлу"></select>
+    </div>
     <div id="err-sections"></div>
     <div class="actions">
-      <button class="btn primary" onclick="downloadReport()">⬇ Завантажити звіт Excel</button>
+      <button class="btn primary" onclick="downloadFixes()">⬇ Завантажити виправлення (Excel)</button>
+      <button class="btn" onclick="downloadReport()">⬇ Повний звіт (Excel)</button>
       <button class="btn" onclick="resetTool()">↩ Завантажити інший файл</button>
     </div>
+    <div class="history" id="history"></div>
   </div>
 
 </div>
-
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script>
-const BASE_URL = 'https://apis-data.com/products/product/';
-
-let errResults = [], allData = [];
-
-const COLS = {
-  id:      ['id эталонного товара','id товару','id'],
-  barcode: ['штрих-код','штрихкод','barcode','штрих'],
-  gkm:     ['главный код мориона','головний код моріона','гкм','gkm'],
-  morion:  ['коды морион','коди моріон','morion'],
-  optima:  ['коды оптима','коди оптима','optima'],
-  badm:    ['коды бадм','коди бадм','бадм','badm']
-};
-
-const GROUPS = [
-  {
-    key: 'bc_has_morion', icon: '🔢',
-    label: 'Штрих-код містить коди Моріона',
-    desc: 'У полі "Штрих-код" знайдено значення, яке схоже на код Моріона (4–8 цифр). Ці коди мають бути тільки в полі "Коди Морион".',
-    items: []
-  },
-  {
-    key: 'morion_has_bc', icon: '⚠️',
-    label: 'Коди Моріона містять штрих-коди',
-    desc: 'У полі "Коди Морион" знайдено довге числове значення (8+ цифр), яке схоже на штрих-код. Штрих-коди мають бути тільки в полі "Штрих-код".',
-    items: []
-  },
-  {
-    key: 'bc_555', icon: '🚫',
-    label: 'Штрих-код починається на 555',
-    desc: 'Штрих-коди, що починаються на 555, зазвичай є помилковими або тестовими. Перевірте коректність цих значень.',
-    items: []
-  },
-  {
-    key: 'cross_opt_badm', icon: '🔀',
-    label: 'Коди Оптима містять коди БАДМ (або навпаки)',
-    desc: 'Одне й те саме значення знайдено одночасно в полях "Коди Оптима" і "Коди БАДМ". Кожен код має бути тільки в одному полі.',
-    items: []
-  },
-  {
-    key: 'gkm_without_morion', icon: '🔗',
-    label: 'ГКМ заповнено, але "Коди Морион" порожні',
-    desc: 'В адмінці неможливо зберегти товар, де Главный код Мориона заповнено, а поле "Коди Морион" порожнє. Потрібно або заповнити коди Моріона, або очистити ГКМ.',
-    items: []
-  },
-  {
-    key: 'gkm_not_morion', icon: '🔑',
-    label: 'ГКМ відсутній у "Коди Морион"',
-    desc: 'Главный код Мориона (ГКМ) обов\'язково має бути присутній серед значень у полі "Коди Морион". Якщо ГКМ вказано — він має дублюватися і в списку кодів.',
-    items: []
-  },
-  {
-    key: 'gkm_invalid', icon: '❌',
-    label: 'ГКМ має невалідне значення',
-    desc: 'Главный код Мориона має бути числом від 4 до 8 цифр. Знайдено значення, що не відповідає цьому формату.',
-    items: []
-  },
-];
-
-const dz = document.getElementById('dz');
-dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
-dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
-dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); handleFile(e.dataTransfer.files[0]); });
-document.getElementById('fi').addEventListener('change', e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
-
-function handleFile(file) {
-  const reader = new FileReader();
-  reader.onload = e => {
-    try {
-      const wb = XLSX.read(e.target.result, { type: 'array' });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-      const headers = rows[0].map(h => String(h).trim());
-      const data = rows.slice(1)
-        .map(row => { const o = {}; headers.forEach((h, i) => o[h] = String(row[i] || '').trim()); return o; })
-        .filter(r => Object.values(r).some(v => v));
-      allData = data;
-      runCheck(data, mapColumns(headers));
-    } catch(ex) { alert('Помилка читання файлу: ' + ex.message); }
-  };
-  reader.readAsArrayBuffer(file);
-}
-
-function mapColumns(headers) {
-  const result = {};
-  const lowers = headers.map(h => h.toLowerCase());
-  Object.entries(COLS).forEach(([key, kws]) => {
-    const idx = lowers.findIndex(h => kws.some(k => h.includes(k)));
-    result[key] = idx >= 0 ? headers[idx] : null;
-  });
-  return result;
-}
-
-function cleanId(raw) { return String(raw).replace(/\.0$/, '').trim(); }
-function productUrl(id) { return BASE_URL + cleanId(id); }
-function split(str) { return str.split(/[,;\s|\/]+/).map(s => s.trim()).filter(Boolean); }
-function isMorion(s) { return /^\d{4,8}$/.test(s); }
-function isBarcode(s) { return /^\d{8,}$/.test(s); }
-
-function runCheck(data, cols) {
-  errResults = [];
-  GROUPS.forEach(g => g.items = []);
-
-  data.forEach(row => {
-    const id      = cols.id      ? row[cols.id]      : '?';
-    const bcRaw   = cols.barcode ? row[cols.barcode]  : '';
-    const gkmRaw  = cols.gkm     ? row[cols.gkm]      : '';
-    const morRaw  = cols.morion  ? row[cols.morion]   : '';
-    const optRaw  = cols.optima  ? row[cols.optima]   : '';
-    const badmRaw = cols.badm    ? row[cols.badm]     : '';
-
-    const barcodes = split(bcRaw);
-    const morion   = split(morRaw);
-    const optima   = split(optRaw);
-    const badm     = split(badmRaw);
-    const gkm      = gkmRaw.trim();
-    const rowErrs  = [];
-    const g = k => GROUPS.find(g => g.key === k);
-
-    const bcAsMorion = barcodes.filter(b => isMorion(b));
-    if (bcAsMorion.length) {
-      g('bc_has_morion').items.push({ id, bad: bcAsMorion, detail: `Поле "Штрих-код" містить: ${bcRaw}` });
-      rowErrs.push({ type: 'bc_has_morion', bad: bcAsMorion, msg: `Штрих-код містить коди Моріона: ${bcAsMorion.join(', ')}` });
-    }
-
-    const morAsBC = morion.filter(m => isBarcode(m));
-    if (morAsBC.length) {
-      g('morion_has_bc').items.push({ id, bad: morAsBC, detail: `Поле "Коди Морион" містить: ${morRaw}` });
-      rowErrs.push({ type: 'morion_has_bc', bad: morAsBC, msg: `Коди Моріона містять штрих-коди: ${morAsBC.join(', ')}` });
-    }
-
-    const bc555 = barcodes.filter(b => b.startsWith('555'));
-    if (bc555.length) {
-      g('bc_555').items.push({ id, bad: bc555, detail: `Штрих-коди товару: ${bcRaw}` });
-      rowErrs.push({ type: 'bc_555', bad: bc555, msg: `Штрих-код починається на 555: ${bc555.join(', ')}` });
-    }
-
-    if (optima.length && badm.length) {
-      const cross = [...new Set([...optima.filter(o => badm.includes(o)), ...badm.filter(b => optima.includes(b))])];
-      if (cross.length) {
-        g('cross_opt_badm').items.push({ id, bad: cross, detail: `Оптима: ${optRaw} | БАДМ: ${badmRaw}` });
-        rowErrs.push({ type: 'cross_opt_badm', bad: cross, msg: `Код присутній і в Оптима, і в БАДМ: ${cross.join(', ')}` });
-      }
-    }
-
-    if (gkm && morion.length === 0) {
-      g('gkm_without_morion').items.push({ id, bad: [gkm], detail: `ГКМ = ${gkm}, поле "Коди Морион" порожнє` });
-      rowErrs.push({ type: 'gkm_without_morion', bad: [gkm], msg: `ГКМ заповнено (${gkm}), але "Коди Морион" порожні` });
-    }
-
-    if (gkm && morion.length > 0 && !morion.includes(gkm)) {
-      g('gkm_not_morion').items.push({ id, bad: [gkm], detail: `ГКМ = ${gkm} | Коди Морион: ${morRaw}` });
-      rowErrs.push({ type: 'gkm_not_morion', bad: [gkm], msg: `ГКМ "${gkm}" відсутній у списку кодів Моріона: ${morRaw}` });
-    }
-
-    if (gkm && !isMorion(gkm)) {
-      g('gkm_invalid').items.push({ id, bad: [gkm], detail: `ГКМ = "${gkm}" — очікується 4–8 цифр` });
-      rowErrs.push({ type: 'gkm_invalid', bad: [gkm], msg: `ГКМ "${gkm}" не відповідає формату (4–8 цифр)` });
-    }
-
-    if (rowErrs.length) errResults.push({ id, rowErrs });
-  });
-
-  const total = data.length;
-  const errCount = errResults.length;
-  let issueCount = 0;
-  GROUPS.forEach(g => issueCount += g.items.length);
-
-  document.getElementById('s-total').textContent = total;
-  document.getElementById('s-ok').textContent = total - errCount;
-  document.getElementById('s-errors').textContent = errCount;
-  document.getElementById('s-issues').textContent = issueCount;
-
-  const sec = document.getElementById('err-sections');
-  sec.innerHTML = '';
-  GROUPS.forEach(grp => {
-    const cnt = grp.items.length;
-    const div = document.createElement('div');
-    div.className = 'section';
-    const bodyId = 'sec-' + grp.key;
-    div.innerHTML = `
-      <div class="section-head" onclick="toggleSec('${bodyId}', this)">
-        <span>${grp.icon}</span>
-        ${grp.label}
-        <span class="badge ${cnt ? 'danger' : 'ok'}">${cnt ? cnt + ' шт.' : 'OK'}</span>
-        <span class="chevron ${cnt ? 'open' : ''}">▼</span>
-      </div>
-      <div id="${bodyId}" ${cnt ? '' : 'class="hidden"'}>
-        <div class="section-desc">${grp.desc}</div>
-        ${cnt ? buildTable(grp.items) : '<div class="empty-state">Помилок не знайдено ✓</div>'}
-      </div>`;
-    sec.appendChild(div);
-  });
-
-  document.getElementById('results').classList.remove('hidden');
-  dz.classList.add('hidden');
-}
-
-function buildTable(items) {
-  return `<table>
-    <colgroup><col style="width:110px"><col style="width:170px"><col></colgroup>
-    <tr><th>ID товару</th><th>Проблемне значення</th><th>Деталі</th></tr>
-    ${items.map(it => {
-      const id  = cleanId(it.id);
-      const url = productUrl(it.id);
-      return `<tr>
-        <td><a class="id-link" href="${url}" target="_blank">${id} ↗</a></td>
-        <td>${it.bad.map(b => `<span class="pill">${b}</span>`).join('')}</td>
-        <td class="detail">${it.detail || ''}</td>
-      </tr>`;
-    }).join('')}
-  </table>`;
-}
-
-function toggleSec(id, head) {
-  document.getElementById(id).classList.toggle('hidden');
-  head.querySelector('.chevron').classList.toggle('open');
-}
-
-function downloadReport() {
-  if (!errResults.length) { alert('Помилок не знайдено!'); return; }
-
-  const wsData = [['ID товару', 'Посилання', 'Тип помилки', 'Опис помилки', 'Проблемні значення']];
-
-  errResults.forEach(r => {
-    const id  = cleanId(r.id);
-    const url = productUrl(r.id);
-    r.rowErrs.forEach(e => {
-      wsData.push([
-        id,
-        { f: `HYPERLINK("${url}","Відкрити товар")` },
-        GROUPS.find(g => g.key === e.type)?.label || e.type,
-        e.msg,
-        e.bad.join(', ')
-      ]);
-    });
-  });
-
-  const ws = XLSX.utils.aoa_to_sheet(wsData);
-  ws['!cols'] = [{ wch: 12 }, { wch: 18 }, { wch: 48 }, { wch: 65 }, { wch: 30 }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Помилки');
-  XLSX.writeFile(wb, 'errors_report.xlsx');
-}
-
-function resetTool() {
-  errResults = [];
-  allData = [];
-  document.getElementById('results').classList.add('hidden');
-  dz.classList.remove('hidden');
-  document.getElementById('fi').value = '';
-}
-</script>
+<script src="rules.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
