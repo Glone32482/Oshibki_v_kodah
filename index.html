@@ -95,7 +95,7 @@
     <p class="hint">Excel (.xlsx, .xls) або CSV &nbsp;·&nbsp; Колонки та потрібний аркуш визначаються автоматично</p>
   </div>
   <div class="help" id="opts">
-    <label><input type="checkbox" id="opt-cross" checked> Шукати однакові коди в різних товарах файлу (для експортів дублів вимкніть, щоб не зашумлювати результат)</label>
+    <label><input type="checkbox" id="opt-cross"> Шукати однакові коди в різних товарах файлу (має сенс лише на повному експорті каталогу; в експорті за датою модифікації цієї перевірки замало даних)</label>
   </div>
 
   <div id="results" class="hidden">
@@ -112,6 +112,7 @@
       <select id="sheet-sel" class="hidden" title="Аркуш файлу"></select>
     </div>
     <div id="err-sections"></div>
+    <div id="carried"></div>
     <div class="actions">
       <button class="btn primary" onclick="downloadFixes()">⬇ Завантажити виправлення (Excel)</button>
       <button class="btn" onclick="downloadReport()">⬇ Повний звіт (Excel)</button>

@@ -114,9 +114,15 @@ t('mapColumns і score', () => {
   assert.strictEqual(D.score(m), 6);
 });
 
-t('diffKeys: виправлені / нові / залишились', () => {
-  const d = D.diffKeys(['a', 'b', 'c'], ['b', 'c', 'd']);
-  assert.deepStrictEqual(d, { fixed: 1, added: 1, remaining: 2 });
+t('diffItems: виправлені лише серед товарів з нового файлу, інші лишаються відкритими', () => {
+  const it = (id, rule) => ({ id, key: id + '|' + rule + '|x', rule });
+  const prev = [it('1', 'a'), it('2', 'a'), it('3', 'a')];
+  const cur = [it('2', 'a'), it('4', 'a')];
+  const d = D.diffItems(prev, cur, { 1: 1, 2: 1, 4: 1 }); // товар 3 у новому файлі відсутній
+  assert.strictEqual(d.fixed, 1);            // товар 1 є в файлі й помилки вже нема
+  assert.strictEqual(d.added, 1);            // товар 4
+  assert.strictEqual(d.remaining, 1);        // товар 2
+  assert.deepStrictEqual(d.carried.map((x) => x.id), ['3']); // товар 3 не перевіряли
 });
 
 console.log(`\n${n} тестів пройдено`);

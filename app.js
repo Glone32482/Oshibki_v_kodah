@@ -3,17 +3,17 @@
 
 var BASE_URL = 'https://apis-data.com/products/product/';
 var HISTORY_KEY = 'dqc-codes:history:v1';   // короткі підсумки останніх запусків
-var LAST_KEYS = 'dqc-codes:last-keys:v1';   // ключі проблем останнього запуску (для порівняння)
+var LAST_KEYS = 'dqc-codes:last-items:v2';  // відкриті проблеми після останнього запуску (для порівняння та «відкритих з минулих експортів»)
 var PAGE = 100;
 
-var state = { base: null, wb: null, fileName: '', sheet: '', data: [], cols: null, result: null, delta: null, prevKeys: null, prevInfo: null, shown: {}, open: {} };
+var state = { base: null, wb: null, fileName: '', sheet: '', data: [], cols: null, result: null, delta: null, prevItems: null, prevInfo: null, carried: [], shown: {}, open: {} };
 
 var dz = document.getElementById('dz');
 dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('drag'); });
 dz.addEventListener('dragleave', function () { dz.classList.remove('drag'); });
 dz.addEventListener('drop', function (e) { e.preventDefault(); dz.classList.remove('drag'); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
 document.getElementById('fi').addEventListener('change', function (e) { if (e.target.files[0]) handleFile(e.target.files[0]); });
-document.getElementById('q').addEventListener('input', function () { state.shown = {}; renderSections(); });
+document.getElementById('q').addEventListener('input', function () { state.shown = {}; renderSections(); renderCarried(); });
 document.getElementById('opt-cross').addEventListener('change', function () { if (state.data.length) runAnalysis(); });
 document.getElementById('sheet-sel').addEventListener('change', function (e) { loadSheet(e.target.value); });
 
@@ -77,7 +77,7 @@ function loadBase() {
   var hist = storeGet(HISTORY_KEY) || [];
   var out = {};
   [true, false].forEach(function (cross) {
-    out[cross ? 'x' : 'n'] = { keys: storeGet(LAST_KEYS + ':' + (cross ? 'x' : 'n')), info: hist.filter(function (h) { return h.cross === cross; }).slice(-1)[0] || null };
+    out[cross ? 'x' : 'n'] = { items: storeGet(LAST_KEYS + ':' + (cross ? 'x' : 'n')), info: hist.filter(function (h) { return h.cross === cross; }).slice(-1)[0] || null };
   });
   return out;
 }
@@ -86,26 +86,30 @@ function loadBase() {
 function runAnalysis() {
   var cross = document.getElementById('opt-cross').checked;
   state.result = DQC.analyze(state.data, state.cols, { crossProduct: cross });
-  var keys = [];
-  Object.keys(state.result.groups).forEach(function (k) { state.result.groups[k].forEach(function (it) { keys.push(it.key); }); });
-  state.curKeys = keys;
+  var items = [];
+  Object.keys(state.result.groups).forEach(function (k) {
+    state.result.groups[k].forEach(function (it) { items.push({ key: it.key, id: it.id, rule: it.rule, bad: it.bad, detail: it.detail, fix: it.fix }); });
+  });
+  var curIds = {};
+  state.result.rows.forEach(function (r) { curIds[r.id] = 1; });
   var base = state.base[cross ? 'x' : 'n'];
-  state.prevKeys = base.keys;
+  state.prevItems = base.items;
   state.prevInfo = base.info;
-  state.delta = state.prevKeys ? DQC.diffKeys(state.prevKeys, keys) : null;
+  state.delta = state.prevItems ? DQC.diffItems(state.prevItems, items, curIds) : null;
+  state.carried = state.delta ? state.delta.carried : [];
   state.isNew = {};
-  if (state.prevKeys) { var p = {}; state.prevKeys.forEach(function (k) { p[k] = 1; }); keys.forEach(function (k) { state.isNew[k] = !p[k]; }); }
-  saveRun(cross, keys);
+  if (state.prevItems) { var p = {}; state.prevItems.forEach(function (i) { p[i.key] = 1; }); items.forEach(function (i) { state.isNew[i.key] = !p[i.key]; }); }
+  saveRun(cross, items.concat(state.carried));
   state.shown = {};
   render();
 }
 
-function saveRun(cross, keys) {
+function saveRun(cross, stored) {
   var r = state.result;
   var hist = (storeGet(HISTORY_KEY) || []).filter(function (h) { return !(h.file === state.fileName && h.total === r.total && h.issues === r.issueCount && h.cross === cross && h.ts && Date.now() - h.ts < 60000); });
   hist.push({ ts: Date.now(), file: state.fileName, sheet: state.sheet, total: r.total, errors: r.withErrors, issues: r.issueCount, cross: cross });
   storeSet(HISTORY_KEY, hist.slice(-10));
-  storeSet(LAST_KEYS + ':' + (cross ? 'x' : 'n'), keys);
+  storeSet(LAST_KEYS + ':' + (cross ? 'x' : 'n'), stored);
 }
 
 // ── відображення ──
@@ -119,6 +123,7 @@ function render() {
   renderDelta();
   renderHistory();
   renderSections();
+  renderCarried();
   document.getElementById('results').classList.remove('hidden');
   dz.classList.add('hidden');
   document.getElementById('opts').classList.add('hidden');
@@ -129,12 +134,14 @@ function fmtDate(ts) { var d = new Date(ts); return d.toLocaleDateString('uk-UA'
 function renderDelta() {
   var el = document.getElementById('delta');
   if (!state.delta || !state.prevInfo) { el.classList.add('hidden'); return; }
+  var carried = state.carried.length;
   var d = state.delta;
   var trend = d.fixed > d.added ? 'good' : d.fixed < d.added ? 'bad' : 'neutral';
   el.classList.remove('hidden');
   el.innerHTML = 'Порівняно з попереднім запуском (' + fmtDate(state.prevInfo.ts) + ', ' + esc(state.prevInfo.file) + '): ' +
     '<b class="good">виправлено ' + d.fixed + '</b> · <b class="bad">нових ' + d.added + '</b> · <b class="' + trend + '">залишилось ' + d.remaining + '</b>' +
-    '<div class="small">Порівняння за парою «товар + тип помилки + значення». Різні експорти порівнюйте обережно. <button class="link" onclick="clearHistory()">Скинути історію</button></div>';
+    (carried ? ' · <b class="neutral">ще відкрито з минулих експортів: ' + carried + '</b>' : '') +
+    '<div class="small">Виправленими вважаємо помилки товарів, які є в цьому файлі й уже без проблеми. Товари, яких у файлі немає (експорт за датою модифікації), лишаються відкритими. <button class="link" onclick="clearHistory()">Скинути історію</button></div>';
 }
 
 function renderHistory() {
@@ -146,8 +153,8 @@ function renderHistory() {
 
 function clearHistory() {
   try { Object.keys(localStorage).filter(function (k) { return k.indexOf('dqc-codes:') === 0; }).forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
-  state.prevKeys = null; state.prevInfo = null; state.delta = null; state.isNew = {};
-  renderDelta(); renderHistory(); renderSections();
+  state.prevItems = null; state.prevInfo = null; state.delta = null; state.carried = []; state.isNew = {};
+  renderDelta(); renderHistory(); renderSections(); renderCarried();
 }
 
 function matchQuery(it, q) { return !q || String(it.id).toLowerCase().indexOf(q) !== -1 || it.bad.some(function (b) { return String(b).toLowerCase().indexOf(q) !== -1; }); }
@@ -179,6 +186,23 @@ function renderSections() {
   });
 }
 
+function renderCarried() {
+  var el = document.getElementById('carried');
+  if (!state.carried.length) { el.innerHTML = ''; return; }
+  var q = document.getElementById('q').value.trim().toLowerCase();
+  var items = state.carried.filter(function (it) { return matchQuery(it, q); });
+  var open = state.open.__carried !== undefined ? state.open.__carried : false;
+  el.innerHTML = '<div class="section"><div class="section-head" onclick="toggleCarried()"><span>📌</span>Відкриті з минулих експортів' +
+    '<span class="badge danger">' + state.carried.length + ' шт.</span><span class="chevron ' + (open ? 'open' : '') + '">▼</span></div>' +
+    '<div class="' + (open ? '' : 'hidden') + '"><div class="section-desc">Ці помилки знайдено в попередніх перевірках, а самих товарів у цьому файлі немає (їх не змінювали після минулої перевірки), тому вони досі вважаються невиправленими. Коли товар зміниться й потрапить в новий експорт, помилка зникне зі списку або підтвердиться.</div>' +
+    (items.length ? '<table><colgroup><col style="width:100px"><col style="width:160px"><col></colgroup><tr><th>ID товару</th><th>Проблемне значення</th><th>Проблема</th></tr>' +
+      items.slice(0, 300).map(function (it) { return '<tr><td><a class="id-link" href="' + productUrl(it.id) + '" target="_blank" rel="noopener">' + esc(it.id) + ' ↗</a></td><td>' +
+        it.bad.map(function (b) { return '<span class="pill">' + esc(b) + '</span>'; }).join('') + '</td><td>' + esc(DQC.RULE[it.rule] ? DQC.RULE[it.rule].label : it.rule) + '<div class="detail">' + esc(it.detail || '') + '</div></td></tr>'; }).join('') +
+      '</table>' + (items.length > 300 ? '<div class="empty-state">Показано 300 з ' + items.length + ', повний список у звіті</div>' : '') : '<div class="empty-state">Нічого не знайдено за запитом</div>') +
+    '</div></div>';
+}
+function toggleCarried() { state.open.__carried = !state.open.__carried; renderCarried(); }
+
 function uniqIds(items) { var s = {}; items.forEach(function (i) { s[i.id] = 1; }); return Object.keys(s); }
 function toggleSec(key) {
   var q = document.getElementById('q').value.trim().toLowerCase();
@@ -198,7 +222,7 @@ function buildTable(items, rule) {
   return '<table><colgroup><col style="width:100px"><col style="width:160px"><col><col style="width:80px"></colgroup>' +
     '<tr><th>ID товару</th><th>Проблемне значення</th><th>Що зробити / деталі</th><th>Статус</th></tr>' +
     items.map(function (it) {
-      var st = state.prevKeys ? '<span class="tag ' + (state.isNew[it.key] ? 'new' : 'old') + '">' + (state.isNew[it.key] ? 'нова' : 'була раніше') + '</span>' : '';
+      var st = state.prevItems ? '<span class="tag ' + (state.isNew[it.key] ? 'new' : 'old') + '">' + (state.isNew[it.key] ? 'нова' : 'була раніше') + '</span>' : '';
       return '<tr><td><a class="id-link" href="' + productUrl(it.id) + '" target="_blank" rel="noopener">' + esc(it.id) + ' ↗</a></td>' +
         '<td>' + it.bad.map(function (b) { return '<span class="pill">' + esc(b) + '</span>'; }).join('') + '</td>' +
         '<td>' + (it.fix ? '<div class="fix">✓ ' + esc(it.fix) + '</div>' : '<div class="fix manual">⚠ Потрібне рішення вручну</div>') + '<div class="detail">' + esc(it.detail || '') + '</div></td>' +
@@ -228,32 +252,39 @@ function downloadFixes() {
 }
 
 function downloadReport() {
-  var r = state.result;
+  var r = state.result, carriedSheet = null;
   if (!r.issueCount) { alert('Помилок не знайдено!'); return; }
   var head = ['ID товару', 'Посилання', 'Тип помилки', 'Опис', 'Проблемні значення', 'Що зробити'];
-  if (state.prevKeys) head.push('Статус');
+  if (state.prevItems) head.push('Статус');
   var data = [head];
   r.rows.forEach(function (row) {
     row.issues.forEach(function (i) {
       var line = [row.id, { f: 'HYPERLINK("' + productUrl(row.id) + '","Відкрити товар")' }, DQC.RULE[i.rule].label, i.detail, i.bad.join(', '), i.fix || 'Потрібне рішення вручну'];
-      if (state.prevKeys) line.push(state.isNew[i.key] ? 'нова' : 'була раніше');
+      if (state.prevItems) line.push(state.isNew[i.key] ? 'нова' : 'була раніше');
       data.push(line);
     });
   });
   var summary = [['Файл', state.fileName], ['Аркуш', state.sheet], ['Дата', stamp()], ['Всього товарів', r.total], ['З помилками', r.withErrors], ['Проблем знайдено', r.issueCount], []];
-  if (state.delta) summary.push(['Порівняно з попереднім запуском', fmtDate(state.prevInfo.ts)], ['Виправлено', state.delta.fixed], ['Нових', state.delta.added], ['Залишилось', state.delta.remaining], []);
+  if (state.delta) summary.push(['Порівняно з попереднім запуском', fmtDate(state.prevInfo.ts)], ['Виправлено', state.delta.fixed], ['Нових', state.delta.added], ['Залишилось', state.delta.remaining], ['Ще відкрито з минулих експортів', state.carried.length], []);
   summary.push(['Тип помилки', 'Кількість']);
   DQC.RULES.forEach(function (rule) { summary.push([rule.label, r.groups[rule.key].length]); });
   var wb = XLSX.utils.book_new();
   var ws0 = XLSX.utils.aoa_to_sheet(summary); ws0['!cols'] = [{ wch: 50 }, { wch: 40 }];
   XLSX.utils.book_append_sheet(wb, ws0, 'Підсумок');
+  if (state.carried.length) {
+    var cd = [['ID товару', 'Посилання', 'Тип помилки', 'Проблемні значення', 'Деталі']];
+    state.carried.forEach(function (i) { cd.push([i.id, { f: 'HYPERLINK("' + productUrl(i.id) + '","Відкрити товар")' }, DQC.RULE[i.rule] ? DQC.RULE[i.rule].label : i.rule, i.bad.join(', '), i.detail]); });
+    var wsc = XLSX.utils.aoa_to_sheet(cd); wsc['!cols'] = [{ wch: 12 }, { wch: 18 }, { wch: 46 }, { wch: 30 }, { wch: 60 }];
+    carriedSheet = wsc;
+  }
   var ws = XLSX.utils.aoa_to_sheet(data); ws['!cols'] = [{ wch: 12 }, { wch: 18 }, { wch: 46 }, { wch: 60 }, { wch: 30 }, { wch: 50 }, { wch: 14 }];
   XLSX.utils.book_append_sheet(wb, ws, 'Помилки');
+  if (carriedSheet) XLSX.utils.book_append_sheet(wb, carriedSheet, 'Відкриті з минулих');
   XLSX.writeFile(wb, 'errors_report_' + stamp() + '.xlsx');
 }
 
 function resetTool() {
-  state = { base: null, wb: null, fileName: '', sheet: '', data: [], cols: null, result: null, delta: null, prevKeys: null, prevInfo: null, shown: {}, open: {} };
+  state = { base: null, wb: null, fileName: '', sheet: '', data: [], cols: null, result: null, delta: null, prevItems: null, prevInfo: null, carried: [], shown: {}, open: {} };
   document.getElementById('results').classList.add('hidden');
   dz.classList.remove('hidden');
   document.getElementById('opts').classList.remove('hidden');

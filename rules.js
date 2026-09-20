@@ -193,17 +193,23 @@
     return { rows: rows, groups: groups, total: data.length, withErrors: withIssues.length, issueCount: issueCount };
   }
 
-  // Порівняння з попереднім запуском за ключами проблем
-  function diffKeys(prev, cur) {
-    var p = {}, c = {};
-    prev.forEach(function (k) { p[k] = 1; });
-    cur.forEach(function (k) { c[k] = 1; });
-    var fixed = prev.filter(function (k) { return !c[k]; }).length;
-    var added = cur.filter(function (k) { return !p[k]; }).length;
-    return { fixed: fixed, added: added, remaining: cur.length - added };
+  // Порівняння з попереднім запуском. Експорт робиться за датою модифікації, тому в новому файлі є лише змінені товари:
+  // - «виправлено» рахуємо тільки для товарів, які є в новому файлі і в яких проблеми вже нема;
+  // - проблеми товарів, яких у новому файлі немає, лишаються відкритими (carried) — їх ніхто не перевіряв.
+  function diffItems(prev, cur, curIds) {
+    var curKeys = {}, prevKeys = {};
+    cur.forEach(function (i) { curKeys[i.key] = 1; });
+    prev.forEach(function (i) { prevKeys[i.key] = 1; });
+    var fixed = 0, carried = [];
+    prev.forEach(function (i) {
+      if (curKeys[i.key]) return;
+      if (curIds[i.id]) fixed++; else carried.push(i);
+    });
+    var added = cur.filter(function (i) { return !prevKeys[i.key]; }).length;
+    return { fixed: fixed, added: added, remaining: cur.length - added, carried: carried };
   }
 
   var API = { COLS: COLS, RULES: RULES, RULE: RULE, FIELD_LABEL: FIELD_LABEL, mapColumns: mapColumns, score: score, cleanId: cleanId, split: split,
-              gtinValid: gtinValid, analyzeRow: analyzeRow, analyze: analyze, diffKeys: diffKeys };
+              gtinValid: gtinValid, analyzeRow: analyzeRow, analyze: analyze, diffItems: diffItems };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.DQC = API;
 })(typeof window !== 'undefined' ? window : globalThis);
